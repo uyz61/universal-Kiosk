@@ -14,6 +14,8 @@ import urllib.request
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 SETTINGS_FILE = os.path.join(BASE_DIR, "settings.json")
+RUN_KEY_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_VALUE_NAME = "UniversalKioskWallAgent"
 
 DEFAULT_SETTINGS: dict[str, object] = {
     "ha_url": os.environ.get("HA_URL", "http://homeassistant.local:8123").rstrip("/"),
@@ -28,8 +30,49 @@ DEFAULT_SETTINGS: dict[str, object] = {
     "no_motion_screensaver": True,
     "auto_aspect_ratio": True,
     "camera_wake": True,
+    "autostart": True,
     "heartbeat_sec": 20,
 }
+
+
+def get_windows_autostart() -> bool:
+    """Check whether Windows logon autostart is enabled in HKCU Run."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY_PATH, 0, winreg.KEY_READ) as key:
+            val, _ = winreg.QueryValueEx(key, RUN_VALUE_NAME)
+            return bool(val)
+    except Exception:
+        return False
+
+
+def set_windows_autostart(enabled: bool) -> bool:
+    """Enable or disable automatic kiosk launch when Windows tablet restarts or boots."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY_PATH, 0, winreg.KEY_SET_VALUE) as key:
+            if enabled:
+                py_dir = os.path.dirname(sys.executable)
+                pyw = os.path.join(py_dir, "pythonw.exe")
+                exe = pyw if os.path.exists(pyw) else sys.executable
+                script = os.path.abspath(__file__)
+                winreg.SetValueEx(key, RUN_VALUE_NAME, 0, winreg.REG_SZ, f'"{exe}" "{script}"')
+            else:
+                try:
+                    winreg.DeleteValue(key, RUN_VALUE_NAME)
+                except FileNotFoundError:
+                    pass
+        return True
+    except Exception:
+        return False
+
+
+def is_first_run_unconfigured() -> bool:
+    """Open the simple Settings App automatically on first run before Kiosk starts."""
+    if not os.path.exists(SETTINGS_FILE):
+        return True
+    token = str(SETTINGS.get("ha_token", "")).strip()
+    return not token or token == "UZUN_OMURLU_HA_TOKEN"
 
 
 def load_settings() -> dict[str, object]:
@@ -249,13 +292,32 @@ def get_windows_idle_seconds() -> int:
     return 0
 
 
-def launch_edge_kiosk(url: str) -> None:
-    """Launch Microsoft Edge in touch-optimized fullscreen kiosk mode with low memory flags."""
+def find_edge_binary() -> str:
+    """Locate Microsoft Edge executable on Windows."""
     edge_paths = [
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
     ]
-    edge_bin = next((p for p in edge_paths if os.path.exists(p)), "msedge.exe")
+    return next((p for p in edge_paths if os.path.exists(p)), "msedge.exe")
+
+
+def launch_settings_app(port: int) -> None:
+    """Open the ultra-simple HTML Settings App in Edge App Mode (no browser tabs/bar)."""
+    edge_bin = find_edge_binary()
+    url = f"http://127.0.0.1:{port}/settings"
+    args = [
+        edge_bin,
+        f"--app={url}",
+        "--window-size=920,760",
+        "--no-first-run",
+        "--disable-extensions",
+    ]
+    subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def launch_edge_kiosk(url: str) -> None:
+    """Launch Microsoft Edge in touch-optimized fullscreen kiosk mode with low memory flags."""
+    edge_bin = find_edge_binary()
     disp = get_windows_display_profile()
     args = [
         edge_bin,
@@ -281,14 +343,24 @@ def launch_edge_kiosk(url: str) -> None:
     subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def switch_edge_to_kiosk() -> None:
+    """Close settings/old Edge window cleanly and enter fullscreen kiosk."""
+    subprocess.run(["taskkill", "/F", "/IM", "msedge.exe"], check=False)
+    time.sleep(0.4)
+    launch_edge_kiosk(f"{SETTINGS['ha_url']}{SETTINGS['dashboard_path']}")
+
+
 def render_settings_html() -> str:
-    """Zero-bloat, touch-friendly static HTML settings screen (~4 KB, 0% idle CPU)."""
+    """Zero-bloat, touch-friendly HTML Settings App (~5 KB, 0% idle CPU)."""
     disp = get_windows_display_profile()
     bat, charging = get_windows_battery()
+    autostart_active = get_windows_autostart() or bool(SETTINGS.get("autostart", True))
     safe_cfg = {
         "ha_url": SETTINGS.get("ha_url", ""),
         "dashboard_path": SETTINGS.get("dashboard_path", "/lovelace-wall/0"),
         "tablet_id": SETTINGS.get("tablet_id", ""),
+        "has_token": bool(str(SETTINGS.get("ha_token", "")).strip())
+        and str(SETTINGS.get("ha_token", "")) != "UZUN_OMURLU_HA_TOKEN",
         "brightness": int(SETTINGS.get("brightness", 85)),
         "volume": int(SETTINGS.get("volume", 65)),
         "muted": bool(SETTINGS.get("muted", False)),
@@ -296,6 +368,7 @@ def render_settings_html() -> str:
         "no_motion_screensaver": bool(SETTINGS.get("no_motion_screensaver", True)),
         "auto_aspect_ratio": bool(SETTINGS.get("auto_aspect_ratio", True)),
         "camera_wake": bool(SETTINGS.get("camera_wake", True)),
+        "autostart": autostart_active,
         "heartbeat_sec": int(SETTINGS.get("heartbeat_sec", 20)),
     }
     status_line = (
@@ -307,28 +380,28 @@ def render_settings_html() -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
-<title>Windows Tablet Ayarları</title>
+<title>Universal Kiosk — Windows Tablet Ayarları</title>
 <style>
   *{box-sizing:border-box;font-family:"Segoe UI",system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
   body{margin:0;padding:18px;background:#0b1120;color:#f1f5f9;font-size:15px}
-  .wrap{max-width:860px;margin:0 auto}
+  .wrap{max-width:880px;margin:0 auto}
   .top{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid #1e293b;padding-bottom:12px;margin-bottom:16px}
   h1{font-size:20px;margin:0;font-weight:600}
   .sub{font-size:12px;color:#94a3b8;margin-top:3px}
-  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:14px}
   .box{background:#111827;border:1px solid #1f2937;border-radius:12px;padding:16px}
   .box h2{margin:0 0 12px 0;font-size:15px;color:#38bdf8;font-weight:600}
   label.row{display:block;margin-bottom:12px}
   .lbl{display:flex;justify-content:space-between;font-size:13px;color:#cbd5e1;margin-bottom:6px}
   input[type=text],input[type=number],input[type=password]{width:100%;height:46px;padding:0 12px;border-radius:8px;border:1px solid #334155;background:#020617;color:#f8fafc;font-size:15px}
   input[type=range]{width:100%;height:34px;accent-color:#0284c7}
-  .chk{display:flex;align-items:center;justify-content:space-between;min-height:46px;border-top:1px solid #1e293b;padding:8px 0;font-size:14px}
-  .chk input{width:22px;height:22px;accent-color:#0284c7}
+  .chk{display:flex;align-items:center;justify-content:space-between;min-height:46px;border-top:1px solid #1e293b;padding:8px 0;font-size:14px;gap:12px}
+  .chk input{width:22px;height:22px;accent-color:#0284c7;flex-shrink:0}
   .actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
-  button{min-height:48px;padding:0 18px;border-radius:10px;border:1px solid #334155;background:#1e293b;color:#f8fafc;font-size:14px;font-weight:600;cursor:pointer}
-  button.primary{background:#0284c7;border-color:#0284c7}
+  button{min-height:50px;padding:0 20px;border-radius:10px;border:1px solid #334155;background:#1e293b;color:#f8fafc;font-size:14px;font-weight:600;cursor:pointer}
+  button.start{background:#0284c7;border-color:#0284c7;font-size:15px}
   button.danger{background:#7f1d1d;border-color:#991b1b}
-  #msg{margin-top:10px;font-size:13px;color:#34d399;min-height:18px}
+  #msg{margin-top:12px;font-size:13px;color:#34d399;min-height:20px}
 </style>
 </head>
 <body>
@@ -338,12 +411,36 @@ def render_settings_html() -> str:
       <h1>Windows Tablet Ayarları</h1>
       <div class="sub">__STATUS_LINE__</div>
     </div>
-    <button type="button" class="primary" onclick="backHome()">Panoya Dön</button>
+    <button type="button" class="start" onclick="startKiosk()">Kaydet ve Başlat</button>
   </div>
 
   <div class="grid">
     <div class="box">
-      <h2>Ekran, Ses ve Uyku</h2>
+      <h2>1. Home Assistant ve Otomatik Başlatma</h2>
+      <label class="row">
+        <div class="lbl"><span>Home Assistant URL</span></div>
+        <input id="ha_url" type="text" placeholder="http://homeassistant.local:8123">
+      </label>
+      <label class="row">
+        <div class="lbl"><span>HA Uzun Ömürlü Token</span><span id="tok_state"></span></div>
+        <input id="ha_token" type="password" placeholder="Home Assistant profilinden alınan token">
+      </label>
+      <label class="row">
+        <div class="lbl"><span>Ana Pano Yolu</span></div>
+        <input id="dashboard_path" type="text">
+      </label>
+      <label class="row">
+        <div class="lbl"><span>Tablet ID</span></div>
+        <input id="tablet_id" type="text">
+      </label>
+      <label class="chk">
+        <span>Tablet açılışında / restartta Kiosk otomatik başlasın</span>
+        <input id="autostart" type="checkbox">
+      </label>
+    </div>
+
+    <div class="box">
+      <h2>2. Ekran, Ses ve Hareket</h2>
       <label class="row">
         <div class="lbl"><span>Ekran Parlaklığı</span><span id="v_br">%__BRIGHTNESS__</span></div>
         <input id="brightness" type="range" min="5" max="100" value="__BRIGHTNESS__" oninput="v_br.textContent='%'+this.value" onchange="quickCmd('set_brightness',{brightness:Number(this.value)})">
@@ -360,39 +457,15 @@ def render_settings_html() -> str:
       <label class="chk"><span>Hareket Yoksa Ekran Koruyucu</span><input id="no_motion_screensaver" type="checkbox"></label>
       <label class="chk"><span>Otomatik En-Boy Oranı</span><input id="auto_aspect_ratio" type="checkbox"></label>
       <label class="chk"><span>Kamera Önünden Geçince Uyandır</span><input id="camera_wake" type="checkbox"></label>
-    </div>
-
-    <div class="box">
-      <h2>Home Assistant Bağlantısı</h2>
-      <label class="row">
-        <div class="lbl"><span>Home Assistant URL</span></div>
-        <input id="ha_url" type="text">
-      </label>
-      <label class="row">
-        <div class="lbl"><span>Ana Pano Yolu</span></div>
-        <input id="dashboard_path" type="text">
-      </label>
-      <label class="row">
-        <div class="lbl"><span>Tablet ID</span></div>
-        <input id="tablet_id" type="text">
-      </label>
-      <label class="row">
-        <div class="lbl"><span>Yeni HA Token (değiştirmek için)</span></div>
-        <input id="ha_token" type="password" placeholder="Mevcut token korunur">
-      </label>
-      <label class="row">
-        <div class="lbl"><span>Durum Gönderme Aralığı (sn)</span></div>
-        <input id="heartbeat_sec" type="number" min="10" max="120" value="__HEARTBEAT__">
-      </label>
+      <input id="heartbeat_sec" type="hidden" value="__HEARTBEAT__">
     </div>
   </div>
 
   <div class="actions">
-    <button type="button" class="primary" onclick="saveAll(true)">Kaydet ve Panoya Dön</button>
-    <button type="button" onclick="saveAll(false)">Sadece Kaydet</button>
+    <button type="button" class="start" onclick="startKiosk()">Kaydet ve Kiosk'u Başlat</button>
+    <button type="button" onclick="saveOnly()">Sadece Kaydet</button>
     <button type="button" onclick="quickCmd('play_chime',{})">Uyarı Sesi Test Et</button>
-    <button type="button" onclick="quickCmd('reload_dashboard',{})">Kiosk Yenile</button>
-    <button type="button" class="danger" onclick="quickCmd('exit_kiosk',{})">Masaüstüne Çık</button>
+    <button type="button" class="danger" onclick="stopKiosk()">Kiosk'u Durdur (Masaüstü)</button>
   </div>
   <div id="msg"></div>
 </div>
@@ -401,27 +474,35 @@ const C=__CFG_JSON__;
 ha_url.value=C.ha_url; dashboard_path.value=C.dashboard_path; tablet_id.value=C.tablet_id;
 muted.checked=C.muted; no_motion_screensaver.checked=C.no_motion_screensaver;
 auto_aspect_ratio.checked=C.auto_aspect_ratio; camera_wake.checked=C.camera_wake;
-async function quickCmd(cmd,extra){
-  await fetch('/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({command:cmd},extra))});
-  msg.textContent='Uygulandı: '+cmd;
-}
-async function saveAll(goHome){
-  const body={
+autostart.checked=C.autostart;
+tok_state.textContent=C.has_token?'Kayitli (bos birakilirsa korunur)':'Gerekli';
+function collect(){
+  return {
     ha_url:ha_url.value.trim(), dashboard_path:dashboard_path.value.trim()||'/lovelace-wall/0',
     tablet_id:tablet_id.value.trim(), ha_token:ha_token.value.trim(),
     brightness:Number(brightness.value), volume:Number(volume.value), muted:muted.checked,
     screensaver_timeout:Number(screensaver_timeout.value)||180,
     no_motion_screensaver:no_motion_screensaver.checked,
     auto_aspect_ratio:auto_aspect_ratio.checked, camera_wake:camera_wake.checked,
-    heartbeat_sec:Number(heartbeat_sec.value)||20
+    autostart:autostart.checked, heartbeat_sec:Number(heartbeat_sec.value)||20
   };
-  const r=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  if(r.ok){ msg.textContent='Ayarlar kaydedildi.'; if(goHome) backHome(); }
 }
-function backHome(){
-  const u=ha_url.value.trim();
-  const base=u.endsWith('/')?u.slice(0,-1):u;
-  location.href=base+(dashboard_path.value.trim()||'/lovelace-wall/0');
+async function quickCmd(cmd,extra){
+  await fetch('/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({command:cmd},extra))});
+  msg.textContent='Uygulandı.';
+}
+async function saveOnly(){
+  const r=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(collect())});
+  if(r.ok){ msg.textContent='Ayarlar kaydedildi ve otomatik başlatma güncellendi.'; }
+}
+async function startKiosk(){
+  msg.textContent='Ayarlar kaydediliyor, Kiosk başlatılıyor...';
+  const r=await fetch('/api/start_kiosk',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(collect())});
+  if(r.ok){ msg.textContent='Tam ekran Kiosk açılıyor...'; }
+}
+async function stopKiosk(){
+  await fetch('/api/stop_kiosk',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+  msg.textContent='Kiosk kapatıldı.';
 }
 </script>
 </body>
@@ -477,6 +558,7 @@ class CommandHandler(BaseHTTPRequestHandler):
 
         if self.path == "/api/settings":
             SETTINGS = save_settings(body)
+            set_windows_autostart(bool(SETTINGS.get("autostart", True)))
             set_windows_brightness(int(SETTINGS.get("brightness", 85)))
             set_windows_volume(int(SETTINGS.get("volume", 65)))
             set_windows_mute(bool(SETTINGS.get("muted", False)))
@@ -485,6 +567,29 @@ class CommandHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(b'{"status":"saved"}')
+            return
+
+        if self.path == "/api/start_kiosk":
+            SETTINGS = save_settings(body)
+            set_windows_autostart(bool(SETTINGS.get("autostart", True)))
+            set_windows_brightness(int(SETTINGS.get("brightness", 85)))
+            set_windows_volume(int(SETTINGS.get("volume", 65)))
+            set_windows_mute(bool(SETTINGS.get("muted", False)))
+            threading.Timer(0.3, switch_edge_to_kiosk).start()
+            self.send_response(200)
+            self._send_cors()
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"status":"starting"}')
+            return
+
+        if self.path == "/api/stop_kiosk":
+            subprocess.run(["taskkill", "/F", "/IM", "msedge.exe"], check=False)
+            self.send_response(200)
+            self._send_cors()
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"status":"stopped"}')
             return
 
         if self.path != "/command":
@@ -634,14 +739,50 @@ def heartbeat_loop() -> None:
         time.sleep(max(10, int(cfg.get("heartbeat_sec", 20))))
 
 
+def is_agent_running(port: int) -> bool:
+    """Check if background agent is already serving on localhost."""
+    try:
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/api/settings", timeout=1).read()
+        return True
+    except Exception:
+        return False
+
+
 if __name__ == "__main__":
     if "--settings" in sys.argv:
         open_native_settings_window()
         sys.exit(0)
 
     port = int(SETTINGS.get("listen_port", 8765))
-    launch_edge_kiosk(f"{SETTINGS['ha_url']}{SETTINGS['dashboard_path']}")
+    setup_mode = "--setup" in sys.argv or is_first_run_unconfigured()
+
+    if is_agent_running(port):
+        if setup_mode:
+            launch_settings_app(port)
+        else:
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/command",
+                data=b'{"command":"reload_dashboard"}',
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                urllib.request.urlopen(req, timeout=2).read()
+            except Exception:
+                pass
+        sys.exit(0)
+
+    # Ensure autostart stays synced when configured
+    if not setup_mode and bool(SETTINGS.get("autostart", True)):
+        set_windows_autostart(True)
+
     threading.Thread(target=heartbeat_loop, daemon=True).start()
     server = HTTPServer(("0.0.0.0", port), CommandHandler)
+
+    if setup_mode:
+        launch_settings_app(port)
+    else:
+        launch_edge_kiosk(f"{SETTINGS['ha_url']}{SETTINGS['dashboard_path']}")
+
     print(f"Universal Kiosk Windows Agent listening on port {port} (Settings: http://127.0.0.1:{port}/settings)")
     server.serve_forever()

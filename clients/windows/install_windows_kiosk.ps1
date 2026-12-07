@@ -9,6 +9,8 @@ param(
 $InstallDir = "C:\UniversalKiosk"
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 Copy-Item "$PSScriptRoot\universal_kiosk_windows.py" "$InstallDir\universal_kiosk_windows.py" -Force
+Copy-Item "$PSScriptRoot\UniversalKiosk_Baslat.bat" "$InstallDir\UniversalKiosk_Baslat.bat" -Force -ErrorAction SilentlyContinue
+Copy-Item "$PSScriptRoot\UniversalKiosk_Ayarlar.bat" "$InstallDir\UniversalKiosk_Ayarlar.bat" -Force -ErrorAction SilentlyContinue
 
 # Güvenlik duvarı port izni
 New-NetFirewallRule -DisplayName "Universal Kiosk Agent" -Direction Inbound -LocalPort $Port -Protocol TCP -Action Allow -ErrorAction SilentlyContinue
@@ -23,21 +25,23 @@ New-NetFirewallRule -DisplayName "Universal Kiosk Agent" -Direction Inbound -Loc
 powercfg /change standby-timeout-ac 0
 powercfg /change monitor-timeout-ac 0
 
-# Masaüstüne dokunmatik dostu Ayarlar kısayolu oluştur
+# Masaüstüne dokunmatik dostu Ayarlar ve Başlat kısayolları oluştur
 $WshShell = New-Object -ComObject WScript.Shell
 $DesktopDir = [Environment]::GetFolderPath("Desktop")
 $Shortcut = $WshShell.CreateShortcut("$DesktopDir\Universal Kiosk Ayarlar.lnk")
-$Shortcut.TargetPath = "http://127.0.0.1:$Port/settings"
+$Shortcut.TargetPath = "$InstallDir\UniversalKiosk_Ayarlar.bat"
 $Shortcut.Save()
 
-$NativeShortcut = $WshShell.CreateShortcut("$DesktopDir\Kiosk Cevrimdisi Ayarlar.lnk")
-$NativeShortcut.TargetPath = "pythonw.exe"
-$NativeShortcut.Arguments = "$InstallDir\universal_kiosk_windows.py --settings"
-$NativeShortcut.Save()
+$StartShortcut = $WshShell.CreateShortcut("$DesktopDir\Universal Kiosk Baslat.lnk")
+$StartShortcut.TargetPath = "$InstallDir\UniversalKiosk_Baslat.bat"
+$StartShortcut.Save()
 
-# Oturum açılışında otomatik başlatma görevi
+# Oturum açılışında / yeniden başlatmada otomatik başlatma (Scheduled Task + HKCU Run)
 $Action = New-ScheduledTaskAction -Execute "pythonw.exe" -Argument "$InstallDir\universal_kiosk_windows.py"
 $Trigger = New-ScheduledTaskTrigger -AtLogOn
 Register-ScheduledTask -TaskName "UniversalKioskWallAgent" -Action $Action -Trigger $Trigger -Force | Out-Null
 
-Write-Host "Universal Kiosk Windows duvar tableti ajanı kuruldu. Port: $Port | Ayarlar: http://127.0.0.1:$Port/settings" -ForegroundColor Green
+$RunRegPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+Set-ItemProperty -Path $RunRegPath -Name "UniversalKioskWallAgent" -Value "pythonw.exe `"$InstallDir\universal_kiosk_windows.py`""
+
+Write-Host "Universal Kiosk Windows duvar tableti kuruldu. Restart sonrasi otomatik acilacaktir." -ForegroundColor Green
