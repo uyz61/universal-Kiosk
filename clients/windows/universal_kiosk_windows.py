@@ -1,4 +1,4 @@
-"""Universal Kiosk Windows Wall-Tablet Agent (Phase 1)."""
+"""Universal Kiosk Windows Wall-Tablet Agent (Phase 1 - Lightweight Edition)."""
 from __future__ import annotations
 
 import ctypes
@@ -6,18 +6,65 @@ import json
 import math
 import os
 import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import urllib.request
 
-HA_URL = os.environ.get("HA_URL", "http://homeassistant.local:8123").rstrip("/")
-HA_TOKEN = os.environ.get("HA_TOKEN", "UZUN_OMURLU_HA_TOKEN")
-TABLET_ID = os.environ.get("TABLET_ID", "salon_tablet")
-DASHBOARD_PATH = os.environ.get("DASHBOARD_PATH", "/lovelace-wall/0")
-LISTEN_PORT = int(os.environ.get("KIOSK_PORT", "8765"))
-SCREENSAVER_TIMEOUT = int(os.environ.get("SCREENSAVER_TIMEOUT", "180"))
-AUTO_ASPECT_RATIO = True
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+SETTINGS_FILE = os.path.join(BASE_DIR, "settings.json")
+
+DEFAULT_SETTINGS: dict[str, object] = {
+    "ha_url": os.environ.get("HA_URL", "http://homeassistant.local:8123").rstrip("/"),
+    "ha_token": os.environ.get("HA_TOKEN", "UZUN_OMURLU_HA_TOKEN"),
+    "tablet_id": os.environ.get("TABLET_ID", "salon_tablet"),
+    "dashboard_path": os.environ.get("DASHBOARD_PATH", "/lovelace-wall/0"),
+    "listen_port": int(os.environ.get("KIOSK_PORT", "8765")),
+    "brightness": 85,
+    "volume": 65,
+    "muted": False,
+    "screensaver_timeout": 180,
+    "no_motion_screensaver": True,
+    "auto_aspect_ratio": True,
+    "camera_wake": True,
+    "heartbeat_sec": 20,
+}
+
+
+def load_settings() -> dict[str, object]:
+    """Load persisted local settings without extra dependencies."""
+    cfg = dict(DEFAULT_SETTINGS)
+    if os.path.exists(SETTINGS_FILE):
+        try:
+            with open(SETTINGS_FILE, "r", encoding="utf-8") as fh:
+                saved = json.load(fh)
+            if isinstance(saved, dict):
+                cfg.update(saved)
+        except Exception:
+            pass
+    cfg["ha_url"] = str(cfg.get("ha_url", "")).rstrip("/")
+    return cfg
+
+
+def save_settings(new_cfg: dict[str, object]) -> dict[str, object]:
+    """Persist settings cleanly to settings.json."""
+    cfg = load_settings()
+    for key in DEFAULT_SETTINGS:
+        if key in new_cfg:
+            if key == "ha_token" and not str(new_cfg[key]).strip():
+                continue
+            cfg[key] = new_cfg[key]
+    cfg["ha_url"] = str(cfg.get("ha_url", "")).rstrip("/")
+    try:
+        with open(SETTINGS_FILE, "w", encoding="utf-8") as fh:
+            json.dump(cfg, fh, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+    return cfg
+
+
+SETTINGS = load_settings()
 
 WM_SYSCOMMAND = 0x0112
 SC_MONITORPOWER = 0xF170
@@ -28,19 +75,21 @@ def set_monitor_power(state: int) -> None:
     """state: -1 = On, 2 = Off."""
     ctypes.windll.user32.SendMessageW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, state)
     if state == -1:
-        # Simulate tiny mouse nudge to wake Windows display cleanly
         ctypes.windll.user32.mouse_event(0x0001, 1, 0, 0, 0)
         ctypes.windll.user32.mouse_event(0x0001, -1, 0, 0, 0)
 
 
 def set_windows_brightness(level: int) -> None:
-    """Set internal laptop/tablet panel brightness via WMI (0-100)."""
+    """Set internal laptop/tablet panel brightness via WMI (1-100)."""
     clamped = max(1, min(100, int(level)))
     ps_cmd = (
         f"(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods)"
         f".WmiSetBrightness(1, {clamped})"
     )
-    subprocess.run(["powershell", "-NoProfile", "-Command", ps_cmd], check=False)
+    subprocess.run(
+        ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_cmd],
+        check=False,
+    )
 
 
 def get_windows_battery() -> tuple[int, bool]:
@@ -92,18 +141,14 @@ public class AudioCtrl {{
     IAudioEndpointVolume epv; dev.Activate(ref iid, 23, 0, out epv);
     epv.SetMasterVolumeLevelScalar(v, Guid.Empty);
   }}
-  public static void SetMute(bool m) {{
-    var enumerator = new MMDeviceEnumeratorComObject() as IMMDeviceEnumerator;
-    IMMDevice dev; enumerator.GetDefaultAudioEndpoint(0, 1, out dev);
-    Guid iid = typeof(IAudioEndpointVolume).GUID;
-    IAudioEndpointVolume epv; dev.Activate(ref iid, 23, 0, out epv);
-    epv.SetMute(m, Guid.Empty);
-  }}
 }}
 '@
 [AudioCtrl]::SetVol({scalar:.2f})
 """
-    subprocess.run(["powershell", "-NoProfile", "-Command", ps_script], check=False)
+    subprocess.run(
+        ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
+        check=False,
+    )
 
 
 def set_windows_mute(muted: bool) -> None:
@@ -137,7 +182,10 @@ public class AudioMute {{
 '@
 [AudioMute]::Apply({val})
 """
-    subprocess.run(["powershell", "-NoProfile", "-Command", ps_script], check=False)
+    subprocess.run(
+        ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_script],
+        check=False,
+    )
 
 
 def play_windows_tts(message: str) -> None:
@@ -148,7 +196,7 @@ def play_windows_tts(message: str) -> None:
         f"$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
         f"$s.Speak('{safe}')"
     )
-    subprocess.Popen(["powershell", "-NoProfile", "-Command", ps_cmd])
+    subprocess.Popen(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_cmd])
 
 
 def get_windows_display_profile() -> dict[str, object]:
@@ -202,7 +250,7 @@ def get_windows_idle_seconds() -> int:
 
 
 def launch_edge_kiosk(url: str) -> None:
-    """Launch Microsoft Edge in touch-optimized fullscreen kiosk mode adapted to screen aspect ratio."""
+    """Launch Microsoft Edge in touch-optimized fullscreen kiosk mode with low memory flags."""
     edge_paths = [
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
@@ -215,6 +263,8 @@ def launch_edge_kiosk(url: str) -> None:
         url,
         "--edge-kiosk-type=fullscreen",
         "--no-first-run",
+        "--disable-background-networking",
+        "--disable-extensions",
         "--disable-features=TranslateUI,msEdgeSwipeNavigation",
         "--overscroll-history-navigation=0",
         "--disable-pinch",
@@ -222,7 +272,7 @@ def launch_edge_kiosk(url: str) -> None:
         "--autoplay-policy=no-user-gesture-required",
         "--use-fake-ui-for-media-stream",
     ]
-    if AUTO_ASPECT_RATIO:
+    if bool(SETTINGS.get("auto_aspect_ratio", True)):
         args.extend([
             "--window-position=0,0",
             f"--window-size={disp['width']},{disp['height']}",
@@ -231,27 +281,235 @@ def launch_edge_kiosk(url: str) -> None:
     subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def render_settings_html() -> str:
+    """Zero-bloat, touch-friendly static HTML settings screen (~4 KB, 0% idle CPU)."""
+    disp = get_windows_display_profile()
+    bat, charging = get_windows_battery()
+    safe_cfg = {
+        "ha_url": SETTINGS.get("ha_url", ""),
+        "dashboard_path": SETTINGS.get("dashboard_path", "/lovelace-wall/0"),
+        "tablet_id": SETTINGS.get("tablet_id", ""),
+        "brightness": int(SETTINGS.get("brightness", 85)),
+        "volume": int(SETTINGS.get("volume", 65)),
+        "muted": bool(SETTINGS.get("muted", False)),
+        "screensaver_timeout": int(SETTINGS.get("screensaver_timeout", 180)),
+        "no_motion_screensaver": bool(SETTINGS.get("no_motion_screensaver", True)),
+        "auto_aspect_ratio": bool(SETTINGS.get("auto_aspect_ratio", True)),
+        "camera_wake": bool(SETTINGS.get("camera_wake", True)),
+        "heartbeat_sec": int(SETTINGS.get("heartbeat_sec", 20)),
+    }
+    status_line = (
+        f"Ekran: {disp['aspect_ratio']} · Pil: %{bat} "
+        f"({'Şarjda' if charging else 'Pil'}) · Hafif Mod"
+    )
+    html_tpl = """<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Windows Tablet Ayarları</title>
+<style>
+  *{box-sizing:border-box;font-family:"Segoe UI",system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
+  body{margin:0;padding:18px;background:#0b1120;color:#f1f5f9;font-size:15px}
+  .wrap{max-width:860px;margin:0 auto}
+  .top{display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid #1e293b;padding-bottom:12px;margin-bottom:16px}
+  h1{font-size:20px;margin:0;font-weight:600}
+  .sub{font-size:12px;color:#94a3b8;margin-top:3px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+  .box{background:#111827;border:1px solid #1f2937;border-radius:12px;padding:16px}
+  .box h2{margin:0 0 12px 0;font-size:15px;color:#38bdf8;font-weight:600}
+  label.row{display:block;margin-bottom:12px}
+  .lbl{display:flex;justify-content:space-between;font-size:13px;color:#cbd5e1;margin-bottom:6px}
+  input[type=text],input[type=number],input[type=password]{width:100%;height:46px;padding:0 12px;border-radius:8px;border:1px solid #334155;background:#020617;color:#f8fafc;font-size:15px}
+  input[type=range]{width:100%;height:34px;accent-color:#0284c7}
+  .chk{display:flex;align-items:center;justify-content:space-between;min-height:46px;border-top:1px solid #1e293b;padding:8px 0;font-size:14px}
+  .chk input{width:22px;height:22px;accent-color:#0284c7}
+  .actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+  button{min-height:48px;padding:0 18px;border-radius:10px;border:1px solid #334155;background:#1e293b;color:#f8fafc;font-size:14px;font-weight:600;cursor:pointer}
+  button.primary{background:#0284c7;border-color:#0284c7}
+  button.danger{background:#7f1d1d;border-color:#991b1b}
+  #msg{margin-top:10px;font-size:13px;color:#34d399;min-height:18px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <h1>Windows Tablet Ayarları</h1>
+      <div class="sub">__STATUS_LINE__</div>
+    </div>
+    <button type="button" class="primary" onclick="backHome()">Panoya Dön</button>
+  </div>
+
+  <div class="grid">
+    <div class="box">
+      <h2>Ekran, Ses ve Uyku</h2>
+      <label class="row">
+        <div class="lbl"><span>Ekran Parlaklığı</span><span id="v_br">%__BRIGHTNESS__</span></div>
+        <input id="brightness" type="range" min="5" max="100" value="__BRIGHTNESS__" oninput="v_br.textContent='%'+this.value" onchange="quickCmd('set_brightness',{brightness:Number(this.value)})">
+      </label>
+      <label class="row">
+        <div class="lbl"><span>Ses Seviyesi</span><span id="v_vol">%__VOLUME__</span></div>
+        <input id="volume" type="range" min="0" max="100" value="__VOLUME__" oninput="v_vol.textContent='%'+this.value" onchange="quickCmd('set_volume',{volume:Number(this.value)})">
+      </label>
+      <label class="row">
+        <div class="lbl"><span>Ekran Koruyucu Süresi (sn)</span></div>
+        <input id="screensaver_timeout" type="number" min="15" max="3600" value="__TIMEOUT__">
+      </label>
+      <label class="chk"><span>Sessize Al</span><input id="muted" type="checkbox"></label>
+      <label class="chk"><span>Hareket Yoksa Ekran Koruyucu</span><input id="no_motion_screensaver" type="checkbox"></label>
+      <label class="chk"><span>Otomatik En-Boy Oranı</span><input id="auto_aspect_ratio" type="checkbox"></label>
+      <label class="chk"><span>Kamera Önünden Geçince Uyandır</span><input id="camera_wake" type="checkbox"></label>
+    </div>
+
+    <div class="box">
+      <h2>Home Assistant Bağlantısı</h2>
+      <label class="row">
+        <div class="lbl"><span>Home Assistant URL</span></div>
+        <input id="ha_url" type="text">
+      </label>
+      <label class="row">
+        <div class="lbl"><span>Ana Pano Yolu</span></div>
+        <input id="dashboard_path" type="text">
+      </label>
+      <label class="row">
+        <div class="lbl"><span>Tablet ID</span></div>
+        <input id="tablet_id" type="text">
+      </label>
+      <label class="row">
+        <div class="lbl"><span>Yeni HA Token (değiştirmek için)</span></div>
+        <input id="ha_token" type="password" placeholder="Mevcut token korunur">
+      </label>
+      <label class="row">
+        <div class="lbl"><span>Durum Gönderme Aralığı (sn)</span></div>
+        <input id="heartbeat_sec" type="number" min="10" max="120" value="__HEARTBEAT__">
+      </label>
+    </div>
+  </div>
+
+  <div class="actions">
+    <button type="button" class="primary" onclick="saveAll(true)">Kaydet ve Panoya Dön</button>
+    <button type="button" onclick="saveAll(false)">Sadece Kaydet</button>
+    <button type="button" onclick="quickCmd('play_chime',{})">Uyarı Sesi Test Et</button>
+    <button type="button" onclick="quickCmd('reload_dashboard',{})">Kiosk Yenile</button>
+    <button type="button" class="danger" onclick="quickCmd('exit_kiosk',{})">Masaüstüne Çık</button>
+  </div>
+  <div id="msg"></div>
+</div>
+<script>
+const C=__CFG_JSON__;
+ha_url.value=C.ha_url; dashboard_path.value=C.dashboard_path; tablet_id.value=C.tablet_id;
+muted.checked=C.muted; no_motion_screensaver.checked=C.no_motion_screensaver;
+auto_aspect_ratio.checked=C.auto_aspect_ratio; camera_wake.checked=C.camera_wake;
+async function quickCmd(cmd,extra){
+  await fetch('/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.assign({command:cmd},extra))});
+  msg.textContent='Uygulandı: '+cmd;
+}
+async function saveAll(goHome){
+  const body={
+    ha_url:ha_url.value.trim(), dashboard_path:dashboard_path.value.trim()||'/lovelace-wall/0',
+    tablet_id:tablet_id.value.trim(), ha_token:ha_token.value.trim(),
+    brightness:Number(brightness.value), volume:Number(volume.value), muted:muted.checked,
+    screensaver_timeout:Number(screensaver_timeout.value)||180,
+    no_motion_screensaver:no_motion_screensaver.checked,
+    auto_aspect_ratio:auto_aspect_ratio.checked, camera_wake:camera_wake.checked,
+    heartbeat_sec:Number(heartbeat_sec.value)||20
+  };
+  const r=await fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(r.ok){ msg.textContent='Ayarlar kaydedildi.'; if(goHome) backHome(); }
+}
+function backHome(){
+  const u=ha_url.value.trim();
+  const base=u.endsWith('/')?u.slice(0,-1):u;
+  location.href=base+(dashboard_path.value.trim()||'/lovelace-wall/0');
+}
+</script>
+</body>
+</html>"""
+    return (
+        html_tpl.replace("__STATUS_LINE__", status_line)
+        .replace("__BRIGHTNESS__", str(safe_cfg["brightness"]))
+        .replace("__VOLUME__", str(safe_cfg["volume"]))
+        .replace("__TIMEOUT__", str(safe_cfg["screensaver_timeout"]))
+        .replace("__HEARTBEAT__", str(safe_cfg["heartbeat_sec"]))
+        .replace("__CFG_JSON__", json.dumps(safe_cfg))
+    )
+
+
 class CommandHandler(BaseHTTPRequestHandler):
+    def _send_cors(self) -> None:
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(204)
+        self._send_cors()
+        self.end_headers()
+
+    def do_GET(self) -> None:
+        if self.path in ("/", "/settings"):
+            html = render_settings_html().encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(html)
+            return
+
+        if self.path == "/api/settings":
+            safe = {k: v for k, v in SETTINGS.items() if k != "ha_token"}
+            data = json.dumps(safe).encode("utf-8")
+            self.send_response(200)
+            self._send_cors()
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        self.send_response(404)
+        self.end_headers()
+
     def do_POST(self) -> None:
+        global SETTINGS
+        length = int(self.headers.get("Content-Length", "0"))
+        body = json.loads(self.rfile.read(length) or b"{}")
+
+        if self.path == "/api/settings":
+            SETTINGS = save_settings(body)
+            set_windows_brightness(int(SETTINGS.get("brightness", 85)))
+            set_windows_volume(int(SETTINGS.get("volume", 65)))
+            set_windows_mute(bool(SETTINGS.get("muted", False)))
+            self.send_response(200)
+            self._send_cors()
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"status":"saved"}')
+            return
+
         if self.path != "/command":
             self.send_response(404)
             self.end_headers()
             return
-        length = int(self.headers.get("Content-Length", "0"))
-        body = json.loads(self.rfile.read(length) or b"{}")
-        cmd = body.get("command")
 
+        cmd = body.get("command")
         if cmd == "screen_on":
             set_monitor_power(-1)
         elif cmd == "screen_off":
             set_monitor_power(2)
         elif cmd == "set_brightness":
-            set_windows_brightness(body.get("brightness", 85))
+            lvl = int(body.get("brightness", SETTINGS.get("brightness", 85)))
+            SETTINGS = save_settings({"brightness": lvl})
+            set_windows_brightness(lvl)
         elif cmd == "set_volume":
-            set_windows_volume(body.get("volume", 65))
+            vol = int(body.get("volume", SETTINGS.get("volume", 65)))
+            SETTINGS = save_settings({"volume": vol})
+            set_windows_volume(vol)
         elif cmd == "mute":
+            SETTINGS = save_settings({"muted": True})
             set_windows_mute(True)
         elif cmd == "unmute":
+            SETTINGS = save_settings({"muted": False})
             set_windows_mute(False)
         elif cmd == "play_chime":
             try:
@@ -262,16 +520,24 @@ class CommandHandler(BaseHTTPRequestHandler):
                 pass
         elif cmd == "play_tts" and body.get("message"):
             play_windows_tts(str(body["message"]))
+        elif cmd == "open_settings":
+            port = int(SETTINGS.get("listen_port", 8765))
+            subprocess.run(["taskkill", "/F", "/IM", "msedge.exe"], check=False)
+            time.sleep(0.4)
+            launch_edge_kiosk(f"http://127.0.0.1:{port}/settings")
+        elif cmd == "exit_kiosk":
+            subprocess.run(["taskkill", "/F", "/IM", "msedge.exe"], check=False)
         elif cmd == "reload_dashboard":
             subprocess.run(["taskkill", "/F", "/IM", "msedge.exe"], check=False)
-            time.sleep(1)
-            launch_edge_kiosk(f"{HA_URL}{DASHBOARD_PATH}")
+            time.sleep(0.6)
+            launch_edge_kiosk(f"{SETTINGS['ha_url']}{SETTINGS['dashboard_path']}")
         elif cmd == "navigate" and body.get("url"):
             subprocess.run(["taskkill", "/F", "/IM", "msedge.exe"], check=False)
-            time.sleep(0.5)
-            launch_edge_kiosk(f"{HA_URL}{body['url']}")
+            time.sleep(0.4)
+            launch_edge_kiosk(f"{SETTINGS['ha_url']}{body['url']}")
 
         self.send_response(200)
+        self._send_cors()
         self.send_header("Content-Type", "application/json")
         self.end_headers()
         self.wfile.write(b'{"status":"ok"}')
@@ -280,13 +546,59 @@ class CommandHandler(BaseHTTPRequestHandler):
         return
 
 
+def open_native_settings_window() -> None:
+    """Fallback ultra-lightweight standard-library tkinter settings window (--settings)."""
+    import tkinter as tk
+
+    root = tk.Tk()
+    root.title("Universal Kiosk - Windows Tablet Ayarları")
+    root.configure(bg="#0b1120")
+    root.geometry("460x520")
+
+    def add_entry(label_text: str, key: str) -> tk.Entry:
+        tk.Label(root, text=label_text, bg="#0b1120", fg="#cbd5e1", anchor="w").pack(fill="x", padx=18, pady=(10, 2))
+        ent = tk.Entry(root, bg="#111827", fg="#f8fafc", insertbackground="#f8fafc", relief="flat", font=("Segoe UI", 11))
+        ent.insert(0, str(SETTINGS.get(key, "")))
+        ent.pack(fill="x", padx=18, ipady=6)
+        return ent
+
+    e_url = add_entry("Home Assistant URL", "ha_url")
+    e_path = add_entry("Ana Pano Yolu", "dashboard_path")
+    e_id = add_entry("Tablet ID", "tablet_id")
+    e_br = add_entry("Parlaklık (5-100)", "brightness")
+    e_vol = add_entry("Ses Seviyesi (0-100)", "volume")
+    e_idle = add_entry("Ekran Koruyucu Süresi (sn)", "screensaver_timeout")
+
+    status_lbl = tk.Label(root, text="", bg="#0b1120", fg="#34d399")
+    status_lbl.pack(pady=8)
+
+    def on_save() -> None:
+        global SETTINGS
+        SETTINGS = save_settings({
+            "ha_url": e_url.get().strip(),
+            "dashboard_path": e_path.get().strip() or "/lovelace-wall/0",
+            "tablet_id": e_id.get().strip(),
+            "brightness": int(e_br.get() or 85),
+            "volume": int(e_vol.get() or 65),
+            "screensaver_timeout": int(e_idle.get() or 180),
+        })
+        set_windows_brightness(int(SETTINGS["brightness"]))
+        set_windows_volume(int(SETTINGS["volume"]))
+        status_lbl.config(text="Kaydedildi ve uygulandı!")
+
+    tk.Button(root, text="Kaydet ve Uygula", command=on_save, bg="#0284c7", fg="#ffffff", relief="flat", font=("Segoe UI", 11, "bold"), height=2).pack(fill="x", padx=18, pady=6)
+    root.mainloop()
+
+
 def heartbeat_loop() -> None:
     sent_idle_sleep = False
     while True:
+        cfg = SETTINGS
         battery, charging = get_windows_battery()
         disp = get_windows_display_profile()
         idle_sec = get_windows_idle_seconds()
-        no_motion = SCREENSAVER_TIMEOUT > 0 and idle_sec >= SCREENSAVER_TIMEOUT
+        timeout = int(cfg.get("screensaver_timeout", 180)) if cfg.get("no_motion_screensaver", True) else 0
+        no_motion = timeout > 0 and idle_sec >= timeout
 
         if no_motion and not sent_idle_sleep:
             sent_idle_sleep = True
@@ -295,21 +607,23 @@ def heartbeat_loop() -> None:
 
         payload = json.dumps(
             {
-                "tablet_id": TABLET_ID,
+                "tablet_id": cfg.get("tablet_id"),
                 "battery": battery,
                 "charging": charging,
                 "screen_on": not no_motion,
                 "no_motion_timeout": no_motion and sent_idle_sleep,
                 "aspect_ratio": disp["aspect_ratio"],
-                "current_url": DASHBOARD_PATH,
+                "volume": int(cfg.get("volume", 65)),
+                "muted": bool(cfg.get("muted", False)),
+                "current_url": cfg.get("dashboard_path"),
             }
         ).encode("utf-8")
         req = urllib.request.Request(
-            f"{HA_URL}/api/universal_kiosk/heartbeat",
+            f"{cfg['ha_url']}/api/universal_kiosk/heartbeat",
             data=payload,
             headers={
                 "Content-Type": "application/json",
-                "Authorization": f"Bearer {HA_TOKEN}",
+                "Authorization": f"Bearer {cfg['ha_token']}",
             },
             method="POST",
         )
@@ -317,12 +631,17 @@ def heartbeat_loop() -> None:
             urllib.request.urlopen(req, timeout=5).read()
         except Exception:
             pass
-        time.sleep(15)
+        time.sleep(max(10, int(cfg.get("heartbeat_sec", 20))))
 
 
 if __name__ == "__main__":
-    launch_edge_kiosk(f"{HA_URL}{DASHBOARD_PATH}")
+    if "--settings" in sys.argv:
+        open_native_settings_window()
+        sys.exit(0)
+
+    port = int(SETTINGS.get("listen_port", 8765))
+    launch_edge_kiosk(f"{SETTINGS['ha_url']}{SETTINGS['dashboard_path']}")
     threading.Thread(target=heartbeat_loop, daemon=True).start()
-    server = HTTPServer(("0.0.0.0", LISTEN_PORT), CommandHandler)
-    print(f"Universal Kiosk Windows Agent listening on port {LISTEN_PORT}")
+    server = HTTPServer(("0.0.0.0", port), CommandHandler)
+    print(f"Universal Kiosk Windows Agent listening on port {port} (Settings: http://127.0.0.1:{port}/settings)")
     server.serve_forever()

@@ -23,9 +23,21 @@ New-NetFirewallRule -DisplayName "Universal Kiosk Agent" -Direction Inbound -Loc
 powercfg /change standby-timeout-ac 0
 powercfg /change monitor-timeout-ac 0
 
+# Masaüstüne dokunmatik dostu Ayarlar kısayolu oluştur
+$WshShell = New-Object -ComObject WScript.Shell
+$DesktopDir = [Environment]::GetFolderPath("Desktop")
+$Shortcut = $WshShell.CreateShortcut("$DesktopDir\Universal Kiosk Ayarlar.lnk")
+$Shortcut.TargetPath = "http://127.0.0.1:$Port/settings"
+$Shortcut.Save()
+
+$NativeShortcut = $WshShell.CreateShortcut("$DesktopDir\Kiosk Cevrimdisi Ayarlar.lnk")
+$NativeShortcut.TargetPath = "pythonw.exe"
+$NativeShortcut.Arguments = "$InstallDir\universal_kiosk_windows.py --settings"
+$NativeShortcut.Save()
+
 # Oturum açılışında otomatik başlatma görevi
 $Action = New-ScheduledTaskAction -Execute "pythonw.exe" -Argument "$InstallDir\universal_kiosk_windows.py"
 $Trigger = New-ScheduledTaskTrigger -AtLogOn
 Register-ScheduledTask -TaskName "UniversalKioskWallAgent" -Action $Action -Trigger $Trigger -Force | Out-Null
 
-Write-Host "Universal Kiosk Windows duvar tableti ajanı kuruldu. Port: $Port" -ForegroundColor Green
+Write-Host "Universal Kiosk Windows duvar tableti ajanı kuruldu. Port: $Port | Ayarlar: http://127.0.0.1:$Port/settings" -ForegroundColor Green

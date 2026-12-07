@@ -353,6 +353,7 @@ class UniversalKioskCard extends HTMLElement {
 
   _render() {
     const minH = this._config.touch_target_px || 48;
+    const localSettingsUrl = "http://127.0.0.1:8765/settings";
     this.shadowRoot.innerHTML = `
       <style>
         :host { display: block; font-family: system-ui, -apple-system, sans-serif; }
@@ -363,12 +364,18 @@ class UniversalKioskCard extends HTMLElement {
           border-radius: 14px;
           padding: 16px;
         }
-        .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+        .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; gap: 8px; }
         .title { font-size: 16px; font-weight: 600; }
         .meta { font-size: 12px; opacity: 0.72; }
-        .actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+        .actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
         .audio-row { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
         .audio-row input[type=range] { flex: 1; height: 32px; accent-color: #0284c7; }
+        .settings-panel {
+          display: none; margin-top: 12px; padding-top: 12px;
+          border-top: 1px solid rgba(148, 163, 184, 0.2);
+          gap: 10px; flex-direction: column;
+        }
+        .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
         button {
           min-height: ${minH}px;
           border-radius: 10px;
@@ -380,7 +387,8 @@ class UniversalKioskCard extends HTMLElement {
           padding: 0 12px;
           cursor: pointer;
         }
-        button:active { transform: scale(0.98); }
+        button.primary { background: #0284c7; border-color: #0284c7; }
+        button:active { opacity: 0.85; }
         #screensaver-overlay {
           position: fixed; inset: 0; z-index: 99999;
           background: #020617; color: #cbd5e1;
@@ -398,12 +406,23 @@ class UniversalKioskCard extends HTMLElement {
           <button id="btn-reload">Panoyu Yenile</button>
           <button id="btn-dim">Ekran Koruyucu</button>
           <button id="btn-wake">Tam Parlaklık</button>
+          <button id="btn-settings">Tablet Ayarları</button>
         </div>
         <div class="audio-row">
           <button id="btn-mute">Sessize Al</button>
           <input id="vol-slider" type="range" min="0" max="100" value="${this._volume}" />
           <span id="vol-val" style="font-size:12px;min-width:44px;text-align:right;font-variant-numeric:tabular-nums;">%${this._volume}</span>
           <button id="btn-chime">Uyarı Sesi</button>
+        </div>
+        <div id="quick-settings" class="settings-panel">
+          <div class="settings-row">
+            <span>Parlaklık Ayarı</span>
+            <input id="br-slider" type="range" min="10" max="100" value="85" style="flex:1;accent-color:#0284c7" />
+          </div>
+          <div class="settings-row">
+            <button id="btn-win-settings" class="primary" style="flex:1">Windows Ayar Sayfasını Aç</button>
+            <button id="btn-close-settings">Kapat</button>
+          </div>
         </div>
       </div>
       <div id="screensaver-overlay">
@@ -421,6 +440,22 @@ class UniversalKioskCard extends HTMLElement {
       this._hass?.callService("universal_kiosk", "set_brightness", {
         tablet_id: this._config.tablet_id,
         brightness: 85,
+      });
+    };
+    const settingsPanel = this.shadowRoot.getElementById("quick-settings");
+    this.shadowRoot.getElementById("btn-settings").onclick = () => {
+      settingsPanel.style.display = settingsPanel.style.display === "flex" ? "none" : "flex";
+    };
+    this.shadowRoot.getElementById("btn-close-settings").onclick = () => {
+      settingsPanel.style.display = "none";
+    };
+    this.shadowRoot.getElementById("btn-win-settings").onclick = () => {
+      window.location.href = localSettingsUrl;
+    };
+    this.shadowRoot.getElementById("br-slider").onchange = (e) => {
+      this._hass?.callService("universal_kiosk", "set_brightness", {
+        tablet_id: this._config.tablet_id,
+        brightness: Number(e.target.value),
       });
     };
     this.shadowRoot.getElementById("btn-chime").onclick = () => this._playChime();
