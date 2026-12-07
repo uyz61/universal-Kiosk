@@ -1,0 +1,20 @@
+{
+  "domain": "universal_kiosk",
+  "name": "Universal Kiosk",
+  "codeowners": [
+    "@universal-kiosk"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "http",
+    "frontend"
+  ],
+  "documentation": "https://github.com/uyz61/ha-universal-kiosk",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/uyz61/ha-universal-kiosk/issues",
+  "requirements": [
+    "aiohttp>=3.9.0"
+  ],
+  "version": "1.0.0"
+}

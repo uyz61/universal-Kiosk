@@ -1,0 +1,139 @@
+set_brightness:
+  name: Ekran Parlaklığını Ayarla
+  description: Duvar tabletinin ekran parlaklığını yüzde olarak ayarlar.
+  fields:
+    tablet_id:
+      name: Tablet ID
+      required: true
+      example: "salon_tablet"
+      selector:
+        text:
+    brightness:
+      name: Parlaklık (%)
+      required: true
+      example: 80
+      selector:
+        number:
+          min: 1
+          max: 100
+          unit_of_measurement: "%"
+
+screen_on:
+  name: Ekranı Uyandır
+  description: Duvar tabletinin ekranını açar ve ekran koruyucudan çıkarır.
+  fields:
+    tablet_id:
+      name: Tablet ID
+      required: true
+      example: "salon_tablet"
+      selector:
+        text:
+
+screen_off:
+  name: Ekranı Kapat
+  description: Duvar tabletinin ekranını uyku moduna veya siyah ekran koruyucuya alır.
+  fields:
+    tablet_id:
+      name: Tablet ID
+      required: true
+      example: "salon_tablet"
+      selector:
+        text:
+
+navigate:
+  name: Panoya Yönlendir
+  description: Tablette belirli bir Home Assistant Lovelace yolunu açar.
+  fields:
+    tablet_id:
+      name: Tablet ID
+      required: true
+      example: "salon_tablet"
+      selector:
+        text:
+    url:
+      name: Pano Yolu
+      required: true
+      example: "/lovelace-wall/0"
+      selector:
+        text:
+
+reload_dashboard:
+  name: Panoyu Yenile
+  description: Aktif Lovelace sayfasını yeniden yükler.
+  fields:
+    tablet_id:
+      name: Tablet ID
+      required: true
+      example: "salon_tablet"
+      selector:
+        text:
+
+play_tts:
+  name: Sesli Bildirim (TTS)
+  description: Duvar tableti hoparlöründen sesli duyuru çalar.
+  fields:
+    tablet_id:
+      name: Tablet ID
+      required: true
+      example: "salon_tablet"
+      selector:
+        text:
+    message:
+      name: Mesaj
+      required: true
+      example: "Ön kapı açıldı."
+      selector:
+        text:
+
+set_volume:
+  name: Ses Seviyesini Ayarla
+  description: Tablet hoparlör sesini yüzde olarak ayarlar (Windows & Android).
+  fields:
+    tablet_id:
+      name: Tablet ID
+      required: true
+      example: "salon_tablet"
+      selector:
+        text:
+    volume:
+      name: Ses Seviyesi (%)
+      required: true
+      example: 65
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+
+mute:
+  name: Sessize Al
+  description: Tablet ses çıkışını kapatır.
+  fields:
+    tablet_id:
+      name: Tablet ID
+      required: true
+      example: "salon_tablet"
+      selector:
+        text:
+
+unmute:
+  name: Sesi Aç
+  description: Tablet ses çıkışını tekrar açar.
+  fields:
+    tablet_id:
+      name: Tablet ID
+      required: true
+      example: "salon_tablet"
+      selector:
+        text:
+
+play_chime:
+  name: Uyarı Sesi Çal
+  description: Duvar tabletinde kısa bildirim/uyanma sesi çalar.
+  fields:
+    tablet_id:
+      name: Tablet ID
+      required: true
+      example: "salon_tablet"
+      selector:
+        text:

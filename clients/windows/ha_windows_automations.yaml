@@ -1,0 +1,47 @@
+# Home Assistant Windows Duvar Tableti Otomasyonları (Faz 1)
+automation:
+  - id: universal_kiosk_windows_camera_wake
+    alias: "Salon Duvar Tableti (Windows) - Kamera Önünden Geçince Ekranı Aç"
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.salon_tablet_kamera_hareketi
+        to: "on"
+      - platform: state
+        entity_id: binary_sensor.koridor_kamera_kisi
+        to: "on"
+      - platform: state
+        entity_id: binary_sensor.salon_hareket
+        to: "on"
+    action:
+      - service: universal_kiosk.screen_on
+        data:
+          tablet_id: "salon_tablet"
+      - service: universal_kiosk.set_brightness
+        data:
+          tablet_id: "salon_tablet"
+          brightness: 85
+
+  - id: universal_kiosk_windows_no_motion_screensaver
+    alias: "Salon Duvar Tableti (Windows) - Hareket Olmayınca Ekran Koruyucuya Geç"
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.salon_tablet_kamera_hareketi
+        to: "off"
+        for:
+          seconds: 180
+      - platform: state
+        entity_id: binary_sensor.salon_hareket
+        to: "off"
+        for:
+          seconds: 180
+    condition:
+      - condition: state
+        entity_id: binary_sensor.salon_tablet_kamera_hareketi
+        state: "off"
+      - condition: state
+        entity_id: binary_sensor.salon_hareket
+        state: "off"
+    action:
+      - service: universal_kiosk.screen_off
+        data:
+          tablet_id: "salon_tablet"

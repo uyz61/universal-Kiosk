@@ -1,0 +1,36 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Universal Kiosk Tableti Ekle",
+        "description": "Windows, Android veya iOS duvar tabletinizi Home Assistant ile eşleştirin.",
+        "data": {
+          "tablet_name": "Tablet Adı",
+          "tablet_id": "Benzersiz Tablet ID",
+          "platform_type": "İşletim Sistemi / Faz",
+          "agent_host": "Tablet Yerel IP Adresi (Windows / Android Agent)",
+          "agent_port": "Agent HTTP Portu",
+          "notify_service": "Companion Notify Servisi (Opsiyonel)",
+          "dashboard_url": "Varsayılan Pano Yolu"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Bu Tablet ID zaten yapılandırılmış."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Duvar Tableti Optimizasyonu",
+        "data": {
+          "day_brightness": "Gündüz Parlaklığı (%)",
+          "night_brightness": "Gece Parlaklığı (%)",
+          "night_dimming": "Otomatik Gece Karartması",
+          "burn_in_protection": "OLED/LCD Ekran Yanması Koruması (Pixel Shift)",
+          "screensaver_timeout": "Ekran Koruyucu Zaman Aşımı (sn)"
+        }
+      }
+    }
+  }
+}

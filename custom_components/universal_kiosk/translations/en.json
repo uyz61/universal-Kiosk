@@ -1,0 +1,36 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Add Universal Kiosk Tablet",
+        "description": "Pair your Windows, Android, or iOS wall-mounted tablet with Home Assistant.",
+        "data": {
+          "tablet_name": "Tablet Name",
+          "tablet_id": "Unique Tablet ID",
+          "platform_type": "Platform / Phase",
+          "agent_host": "Tablet Local IP (Windows / Android Agent)",
+          "agent_port": "Agent HTTP Port",
+          "notify_service": "Companion Notify Service (Optional)",
+          "dashboard_url": "Default Dashboard Path"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "This Tablet ID is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Wall Tablet Optimization",
+        "data": {
+          "day_brightness": "Daytime Brightness (%)",
+          "night_brightness": "Night Brightness (%)",
+          "night_dimming": "Automatic Night Dimming",
+          "burn_in_protection": "Burn-in Protection (Pixel Shift)",
+          "screensaver_timeout": "Screensaver Timeout (sec)"
+        }
+      }
+    }
+  }
+}

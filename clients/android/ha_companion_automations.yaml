@@ -1,0 +1,101 @@
+# Home Assistant Duvar Tableti Otomasyonları (Kamera Uyandırma, Ses ve Pil Koruma)
+automation:
+  - id: universal_kiosk_camera_and_motion_wake
+    alias: "Salon Duvar Tableti - Kamera Önünden Geçince Ekranı Aç"
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.salon_tablet_kamera_hareketi
+        to: "on"
+      - platform: state
+        entity_id: binary_sensor.koridor_kamera_kisi
+        to: "on"
+      - platform: state
+        entity_id: binary_sensor.salon_hareket
+        to: "on"
+    action:
+      - service: universal_kiosk.screen_on
+        data:
+          tablet_id: "salon_tablet"
+      - service: universal_kiosk.set_brightness
+        data:
+          tablet_id: "salon_tablet"
+          brightness: 85
+
+  - id: universal_kiosk_android_no_motion_screensaver
+    alias: "Salon Duvar Tableti - Hareket Olmayınca Ekran Koruyucuya Geç"
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.salon_tablet_kamera_hareketi
+        to: "off"
+        for:
+          seconds: 180
+      - platform: state
+        entity_id: binary_sensor.salon_hareket
+        to: "off"
+        for:
+          seconds: 180
+    condition:
+      - condition: state
+        entity_id: binary_sensor.salon_tablet_kamera_hareketi
+        state: "off"
+      - condition: state
+        entity_id: binary_sensor.salon_hareket
+        state: "off"
+    action:
+      - service: universal_kiosk.screen_off
+        data:
+          tablet_id: "salon_tablet"
+
+  - id: universal_kiosk_night_dim_and_mute
+    alias: "Salon Duvar Tableti - Gece Parlaklık Karartması ve Sessiz Mod"
+    trigger:
+      - platform: time
+        at: "23:00:00"
+    action:
+      - service: universal_kiosk.set_brightness
+        data:
+          tablet_id: "salon_tablet"
+          brightness: 12
+      - service: universal_kiosk.mute
+        data:
+          tablet_id: "salon_tablet"
+
+  - id: universal_kiosk_morning_restore_audio
+    alias: "Salon Duvar Tableti - Sabah Ses ve Parlaklığı Geri Yükle"
+    trigger:
+      - platform: time
+        at: "07:00:00"
+    action:
+      - service: universal_kiosk.unmute
+        data:
+          tablet_id: "salon_tablet"
+      - service: universal_kiosk.set_volume
+        data:
+          tablet_id: "salon_tablet"
+          volume: 65
+      - service: universal_kiosk.set_brightness
+        data:
+          tablet_id: "salon_tablet"
+          brightness: 85
+
+  - id: universal_kiosk_battery_health_charge_on
+    alias: "Salon Duvar Tableti - Pil %20 Altında Şarjı Başlat"
+    trigger:
+      - platform: numeric_state
+        entity_id: sensor.salon_tablet_pil_seviyesi
+        below: 20
+    action:
+      - service: switch.turn_on
+        target:
+          entity_id: switch.salon_tablet_sarj_prizi
+
+  - id: universal_kiosk_battery_health_charge_off
+    alias: "Salon Duvar Tableti - Pil %80 Üzerinde Şarjı Kes (Şişme Koruması)"
+    trigger:
+      - platform: numeric_state
+        entity_id: sensor.salon_tablet_pil_seviyesi
+        above: 80
+    action:
+      - service: switch.turn_off
+        target:
+          entity_id: switch.salon_tablet_sarj_prizi
