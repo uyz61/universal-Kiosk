@@ -7,7 +7,7 @@ Home Assistant duvar tabletleri için **Windows (Faz 1)**, **Android (Faz 1)** v
 - **Duvar Tableti Koruması**: OLED/LCD ekran yanmasını önleyen Pixel Shift, gece otomatik parlaklık düşürme, %20-%80 akıllı priz pil koruma otomasyonları.
 - **Özel Lovelace Kartı**: `www/universal-kiosk-card.js` ile 48px+ duvar dokunmatik butonları, ekran koruyucu saat ve kenar çubuğu gizleme.
 - **Platform Ajanları**:
-  - `clients/windows/`: Edge Tam Ekran Kiosk + WMI Parlaklık + Win32 Ekran Uyandırma
+  - `clients/windows/`: Çift tıkla `UniversalKiosk_Baslat.bat` (Python/winget gerekmez) — PowerShell + Sade Ayar App + Edge Tam Ekran Kiosk + Restart Sonrası Otomatik Başlatma
   - `clients/android/`: ADB Kiosk Hazırlama + Termux HTTP Ajanı + Companion App Otomasyonları
   - `clients/ios/`: Apple Configurator `.mobileconfig` Web Clip + Denetimli Erişim Rehberi
 
